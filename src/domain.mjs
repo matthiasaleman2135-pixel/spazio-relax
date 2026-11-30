@@ -440,6 +440,28 @@ export function giftCardBalance(card, entries = []) {
   return Math.max(0, Number((Number(card.amount || 0) - giftCardUsed(card, entries)).toFixed(2)));
 }
 
+// Descuento al vender una gift card, cuponera o promoción: de 0 a 100 %.
+// Lo que vale (saldo o sesiones) no cambia; solo baja lo que se cobra. Con 100 % es un regalo y no entra dinero.
+export function saleDiscount(price, percent) {
+  const raw = String(percent ?? '').trim().replace(',', '.').replace('%', '');
+  const value = raw === '' ? 0 : Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 100) throw new Error('El descuento tiene que ser de 0 a 100 %.');
+  const pct = Number(value.toFixed(2));
+  const total = Number(price) || 0;
+  const paid = pct >= 100 ? 0 : Number((total * (1 - pct / 100)).toFixed(2));
+  return { discountPercent: pct, discountAmount: Number((total - paid).toFixed(2)), paid };
+}
+
+function discountFields(price, percent) {
+  const d = saleDiscount(price, percent);
+  return d.discountPercent > 0 ? { discountPercent: d.discountPercent, discountAmount: d.discountAmount, paid: d.paid } : {};
+}
+
+function discountNote(item) {
+  if (!(item?.discountPercent > 0)) return '';
+  return item.discountPercent >= 100 ? ' · regalo (100 % de descuento)' : ` · ${item.discountPercent} % de descuento`;
+}
+
 export function createGiftCard(input = {}, options = {}) {
   const amount = Number(input.amount);
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('El monto de la gift card debe ser mayor a $ 0.');
@@ -467,6 +489,7 @@ export function createGiftCard(input = {}, options = {}) {
     recipientName,
     recipientPhone,
     note: String(input.note ?? '').trim(),
+    ...discountFields(amount, input.discountPercent),
     paymentMethod,
     date,
     expiresOn: addDaysISO(date, PREPAID_VALID_DAYS),
@@ -483,10 +506,11 @@ export function createGiftCardSaleEntry(card, options = {}) {
     appointmentId: null,
     giftCardSaleId: card.id,
     date: card.date,
-    amount: card.amount,
+    amount: card.paid ?? card.amount,
+    ...(card.discountPercent > 0 ? { saleDiscountPercent: card.discountPercent, saleDiscountAmount: card.discountAmount } : {}),
     currency: 'UYU',
     paymentMethod: card.paymentMethod,
-    description: `Venta gift card ${card.code}${card.buyerName ? ` — ${card.buyerName}` : ''}`,
+    description: `Venta gift card ${card.code}${card.buyerName ? ` — ${card.buyerName}` : ''}${discountNote(card)}`,
     createdAt: options.createdAt ?? new Date().toISOString(),
   };
 }
@@ -551,6 +575,7 @@ export function createCoupon(input = {}, options = {}) {
     recipientName,
     recipientPhone: String(input.recipientPhone ?? '').trim(),
     buyerName: String(input.buyerName ?? '').trim(),
+    ...discountFields(price, input.discountPercent),
     paymentMethod,
     date,
     expiresOn: addDaysISO(date, PREPAID_VALID_DAYS),
@@ -566,10 +591,11 @@ export function createCouponSaleEntry(coupon, options = {}) {
     appointmentId: null,
     couponSaleId: coupon.id,
     date: coupon.date,
-    amount: coupon.price,
+    amount: coupon.paid ?? coupon.price,
+    ...(coupon.discountPercent > 0 ? { saleDiscountPercent: coupon.discountPercent, saleDiscountAmount: coupon.discountAmount } : {}),
     currency: 'UYU',
     paymentMethod: coupon.paymentMethod,
-    description: `Venta cuponera ${coupon.code} — ${coupon.recipientName}`,
+    description: `Venta cuponera ${coupon.code} — ${coupon.recipientName}${discountNote(coupon)}`,
     createdAt: options.createdAt ?? new Date().toISOString(),
   };
 }

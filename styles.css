@@ -1424,3 +1424,15 @@ label:has(> input[data-dpick]), div:has(> input[data-dpick]) { position: relativ
 .wa-step.is-done .wa-num { background: #2f9e62; border-color: #2f9e62; color: #fff; font-size: 0; }
 .wa-step.is-done .wa-num::after { content: "✓"; font-size: 15px; }
 .wa-step.is-done small { color: #2f7a52; }
+
+/* Descuento al vender gift cards, cuponeras y promociones */
+.sale-discount .field-inline { flex-direction: row; align-items: center; gap: 12px; }
+.pct-field { display: inline-flex; align-items: center; gap: 6px; }
+.pct-field input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.pct-field span { font: 600 16px var(--sans); color: var(--muted); }
+.sale-total { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--gold-wash); border: 1px solid var(--gold-light); display: flex; flex-direction: column; gap: 2px; }
+.sale-total strong { font: 600 16px var(--sans); color: var(--gold-dark); font-variant-numeric: tabular-nums; }
+.sale-total small { font: 400 13px/1.4 var(--sans); color: var(--ink-2); }
+.sale-total.is-gift { background: #fdf0f4; border-color: #f2c4d3; }
+.sale-total.is-gift strong { color: #a83d62; }
+.sale-total.is-error { background: #fdf1f0; border-color: #f0c2bd; color: #a3352a; font: 500 13.5px var(--sans); }

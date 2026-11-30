@@ -6,6 +6,7 @@ import {
   createAppointment,
   createGiftCard,
   createGiftCardSaleEntry,
+  saleDiscount,
   findGiftCard,
   generateGiftCardCode,
   giftCardBalance,
@@ -2718,6 +2719,53 @@ function giftBlock() {
   </section>`;
 }
 
+// ---------- Descuento al vender gift cards, cuponeras y promociones (0 a 100 %) ----------
+function saleDiscountHTML() {
+  const chips = [0, 10, 20, 50, 100].map((value) => `<button type="button" class="chip" data-sale-discount="${value}" ${pressed(value === 0)}>${value ? `${value} %` : 'Sin descuento'}</button>`).join('');
+  return `<div class="group sale-discount"><span class="label">Descuento <span class="optional">(opcional)</span></span>
+        <div class="chips">${chips}</div>
+        <label class="field field-inline">Otro<span class="pct-field"><input name="discountPercent" type="text" inputmode="decimal" maxlength="6" placeholder="0" aria-label="Porcentaje de descuento"><span>%</span></span></label>
+        <p class="sale-total" id="sale-total" hidden></p>
+      </div>`;
+}
+
+// Precio de lista que se está vendiendo en el formulario (antes del descuento).
+function saleListPrice(form) {
+  if (form.id === 'giftcard-form') return parseAmountInput(form.elements.giftMode.value === 'sessions' ? form.elements.sessionPrice.value : form.elements.amount.value) || 0;
+  return parseAmountInput(form.elements.price?.value) || 0;
+}
+
+function updateSaleDiscount(form) {
+  if (!form?.elements.discountPercent) return;
+  const box = form.querySelector('#sale-total');
+  const pay = form.querySelector('.sale-pay');
+  const raw = form.elements.discountPercent.value;
+  form.querySelectorAll('[data-sale-discount]').forEach((button) => button.setAttribute('aria-pressed', String(Number(button.dataset.saleDiscount) === (Number(String(raw).replace(',', '.')) || 0))));
+  let d;
+  try { d = saleDiscount(saleListPrice(form), raw); } catch (error) {
+    box.hidden = false; box.className = 'sale-total is-error'; box.textContent = error.message;
+    if (pay) pay.hidden = false;
+    return;
+  }
+  const gift = d.discountPercent >= 100;
+  if (pay) pay.hidden = gift;
+  if (!d.discountPercent) { box.hidden = true; return; }
+  box.hidden = false;
+  box.className = `sale-total${gift ? ' is-gift' : ''}`;
+  const price = saleListPrice(form);
+  box.innerHTML = gift
+    ? '<strong>Es un regalo: no se cobra nada.</strong><small>Queda registrada en Finanzas en $ 0, con la nota del descuento.</small>'
+    : price > 0
+      ? `<strong>Paga ${esc(formatMoney(d.paid))}</strong><small>${esc(formatMoney(price))} con ${esc(String(d.discountPercent))} % de descuento (${esc(formatMoney(d.discountAmount))} menos).</small>`
+      : `<strong>${esc(String(d.discountPercent))} % de descuento</strong><small>Escribí el precio para ver cuánto paga.</small>`;
+}
+
+function saleDoneText(item, price) {
+  const paid = item.paid ?? price;
+  if (!(item.discountPercent > 0)) return formatMoney(price);
+  return item.discountPercent >= 100 ? 'regalo, sin cobrar' : `${formatMoney(paid)} con ${item.discountPercent} % de descuento`;
+}
+
 function openGiftSellSheet() {
   const amounts = [1000, 1500, 2000, 3000, 5000].map((value) => `<button type="button" class="chip" data-gift-amount="${value}">${esc(formatMoneyShort(value))}</button>`).join('');
   const html = `<form id="giftcard-form" novalidate autocomplete="off">
@@ -2750,7 +2798,8 @@ function openGiftSellSheet() {
         <span class="hint">Se guarda como clienta y la gift card se le manda por WhatsApp.</span></label>
       <label class="field">¿Quién la regala? <span class="optional">(opcional)</span><input name="buyerName" type="text" maxlength="60" placeholder="Nombre de quien la compra"></label>
       <label class="field">Dedicatoria <span class="optional">(opcional)</span><input name="note" type="text" maxlength="120" placeholder="Ej. ¡Feliz cumple!"></label>
-      <div class="group"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
+      ${saleDiscountHTML()}
+      <div class="group sale-pay"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
       <p class="alert" role="alert" hidden></p>
     </div>
     <div class="sheet-foot"><div class="sheet-foot-row"><button type="button" class="btn" data-action="close-sheet">Volver</button><button type="submit" class="btn btn-gold grow">Registrar venta</button></div></div>
@@ -2777,6 +2826,7 @@ function updateGiftSellForm(form) {
   form.querySelector('#gift-session-hint').textContent = !service ? 'Elegí el servicio y la cantidad de sesiones.'
     : price > 0 ? `${sessions >= 1 ? sessions : 0} × ${formatMoney(price)}. Lo podés cambiar si le hacés un precio especial.`
       : 'Este servicio no tiene precio fijo: escribí cuánto pagó.';
+  updateSaleDiscount(form);
 }
 
 function submitGiftCardForm(form) {
@@ -2809,8 +2859,8 @@ function submitGiftCardForm(form) {
     saveFinancialEntries();
     renderApp();
     showToast(isSessionCard(card)
-      ? `Gift card vendida: ${giftSessionsTitle(card)} (${formatMoney(card.amount)}) · código ${card.code}.`
-      : `Gift card vendida: ${formatMoney(card.amount)} · código ${card.code}.`);
+      ? `Gift card vendida: ${giftSessionsTitle(card)} (${saleDoneText(card, card.amount)}) · código ${card.code}.`
+      : `Gift card vendida: ${formatMoney(card.amount)}${card.discountPercent > 0 ? ` (${saleDoneText(card, card.amount)})` : ''} · código ${card.code}.`);
     openGiftCardSheet(card.id);
   } catch (error) {
     showSheetError(form, error instanceof Error ? error.message : 'No se pudo registrar la gift card.');
@@ -2844,7 +2894,7 @@ function openGiftCardSheet(id) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const used = sessionCard ? 0 : giftCardUsed(card, financialEntries);
   const expired = isPrepaidExpired(card, today);
-  const html = `${sheetHead('Gift card', card.code, esc(`Vendida el ${formatShortDate(card.date)} · ${paymentMethodLabels[card.paymentMethod] ?? ''}`), { line: false })}
+  const html = `${sheetHead('Gift card', card.code, esc(`Vendida el ${formatShortDate(card.date)} · ${card.discountPercent >= 100 ? 'regalo, sin cobrar' : `${card.discountPercent > 0 ? `${saleDoneText(card, card.amount)} · ` : ''}${paymentMethodLabels[card.paymentMethod] ?? ''}`}`), { line: false })}
     <div class="sheet-scroll">
       ${expired ? `<p class="alert expired-alert">Esta gift card venció el ${esc(formatPlainDate(prepaidExpiry(card)))}. Ya no se puede usar.</p>` : ''}
       <div class="gift-card-visual ${balance > 0 && !expired ? '' : 'is-empty'}">
@@ -3072,7 +3122,8 @@ function openCouponEditor(mode = 'sell', templateId = '', variant = 'cuponera') 
       <label class="field">Clienta que la usa<input name="recipientName" type="text" maxlength="60" placeholder="Nombre de la clienta"></label>
       <label class="field">Teléfono <span class="optional">(opcional)</span><input name="recipientPhone" type="tel" inputmode="tel" maxlength="20" placeholder="09X XXX XXX"><span class="hint">Se guarda como clienta y le mandás la cuponera por WhatsApp.</span></label>
       <label class="field">¿Quién la regala? <span class="optional">(opcional)</span><input name="buyerName" type="text" maxlength="60" placeholder="Solo si es un regalo"></label>
-      <div class="group"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
+      ${saleDiscountHTML()}
+      <div class="group sale-pay"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
       <label class="check-row"><input type="checkbox" name="saveTemplate"> ${promo ? 'Guardar también como promoción' : 'Guardar también como modelo'}</label>` : ''}
       <p class="alert" role="alert" hidden></p>
     </div>
@@ -3127,6 +3178,7 @@ function applyCouponTemplate(form, templateId) {
   form.elements.price.value = String(template.price);
   form.querySelectorAll('[data-coupon-template]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.couponTemplate === templateId)));
   renderCouponItems(form);
+  updateSaleDiscount(form);
 }
 
 function submitCouponForm(form) {
@@ -3159,7 +3211,7 @@ function submitCouponForm(form) {
     saveGiftCards();
     saveFinancialEntries();
     renderApp();
-    showToast(`${promo ? 'Promoción' : 'Cuponera'} vendida: ${formatMoney(coupon.price)} · código ${coupon.code}.`);
+    showToast(`${promo ? 'Promoción' : 'Cuponera'} vendida: ${saleDoneText(coupon, coupon.price)} · código ${coupon.code}.`);
     openCouponSheet(coupon.id);
   } catch (error) {
     showSheetError(form, error instanceof Error ? error.message.replace(/cuponera/g, form.dataset.variant === 'promo' ? 'promoción' : 'cuponera') : 'No se pudo guardar.');
@@ -3198,7 +3250,7 @@ function openCouponSheet(id) {
   const remaining = couponRemaining(coupon, financialEntries);
   const uses = financialEntries.filter((entry) => entry.type === 'income' && entry.couponId === coupon.id)
     .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  const html = `${sheetHead(coupon.promo ? 'Promoción' : 'Cuponera', coupon.code, esc(`${coupon.name} · vendida el ${formatShortDate(coupon.date)} · ${formatMoney(coupon.price)} · ${paymentMethodLabels[coupon.paymentMethod] ?? ''}`), { line: false })}
+  const html = `${sheetHead(coupon.promo ? 'Promoción' : 'Cuponera', coupon.code, esc(`${coupon.name} · vendida el ${formatShortDate(coupon.date)} · ${saleDoneText(coupon, coupon.price)}${coupon.discountPercent >= 100 ? '' : ` · ${paymentMethodLabels[coupon.paymentMethod] ?? ''}`}`), { line: false })}
     <div class="sheet-scroll">
       ${expired ? `<p class="alert expired-alert">Esta ${coupon.promo ? 'promoción' : 'cuponera'} venció el ${esc(formatPlainDate(prepaidExpiry(coupon)))}. Ya no se puede usar.</p>` : ''}
       <div class="coupon-sessions">${remaining.map((item) => `<div class="coupon-session ${item.left ? '' : 'is-done'}">
@@ -7016,6 +7068,14 @@ document.addEventListener('click', (event) => {
     const form = giftAmount.closest('form');
     form.elements.amount.value = giftAmount.dataset.giftAmount;
     form.querySelectorAll('[data-gift-amount]').forEach((button) => button.setAttribute('aria-pressed', String(button === giftAmount)));
+    updateSaleDiscount(form);
+    return;
+  }
+  const saleDiscountChip = target.closest('[data-sale-discount]');
+  if (saleDiscountChip) {
+    const form = saleDiscountChip.closest('form');
+    form.elements.discountPercent.value = saleDiscountChip.dataset.saleDiscount === '0' ? '' : saleDiscountChip.dataset.saleDiscount;
+    updateSaleDiscount(form);
     return;
   }
   const giftUseButton = target.closest('[data-gift-use]');
@@ -7309,6 +7369,7 @@ document.addEventListener('input', (event) => {
   if (box && box.dataset.kind === 'submit') { box.hidden = true; box.dataset.kind = ''; }
   if (form?.id === 'appointment-form' && target.name === 'clientName') { fillClientProfileFromName(); renderNameSuggestions(true); }
   if (form?.id === 'income-form') updateDiscountUI();
+  if ((form?.id === 'giftcard-form' || form?.id === 'coupon-form') && ['discountPercent', 'amount', 'sessionPrice', 'price', 'giftSessions'].includes(target.name)) setTimeout(() => updateSaleDiscount(form), 0);
   if (form?.id === 'giftcard-form' && (target.name === 'giftSessions' || target.name === 'sessionPrice')) {
     if (target.name === 'sessionPrice') target.dataset.manual = 'true';
     else updateGiftSellForm(form);
