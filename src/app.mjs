@@ -2254,9 +2254,7 @@ async function shareStampCard(phoneKey) {
     return;
   }
   if (dataUrl) {
-    const phone = normalizePhone(profile.phone) ? whatsappPhone(profile.phone) : '';
-    androidBridge.shareFileToWhatsApp(dataUrl.split(',')[1], 'image/png', phone, stampMessage(profile, false), 'tarjeta-de-sellos.png');
-    showToast('El mensaje también quedó copiado: si no aparece junto a la imagen, pegalo en el chat.');
+    sendImageToWhatsApp({ base64: dataUrl.split(',')[1], phone: profile.phone, text: stampMessage(profile, false), fileName: 'tarjeta-de-sellos.png', what: 'la tarjeta de sellos', to: profile.name });
     return;
   }
   openWhatsApp(profile.phone, stampMessage(profile));
@@ -2966,8 +2964,7 @@ async function shareGiftCard(id) {
   let dataUrl = '';
   try { dataUrl = await buildGiftCardImage(card); } catch { dataUrl = ''; }
   if (dataUrl && androidBridge && typeof androidBridge.shareFileToWhatsApp === 'function') {
-    androidBridge.shareFileToWhatsApp(dataUrl.split(',')[1], 'image/png', normalizePhone(phone) ? whatsappPhone(phone) : '', text, fileName);
-    showToast('El mensaje también quedó copiado: si no aparece junto a la imagen, pegalo en el chat.');
+    sendImageToWhatsApp({ base64: dataUrl.split(',')[1], phone, text, fileName, what: 'la gift card', to: card.recipientPhone ? (card.recipientName || '') : (card.buyerName || '') });
     return;
   }
   if (dataUrl && isDesktopWeb()) {
@@ -4986,6 +4983,65 @@ function whatsappPhone(phone) {
   return `598${digits}`;
 }
 
+
+// ---------- WhatsApp a números que no están agendados ----------
+// WhatsApp abre el chat de cualquier número con un link (api.whatsapp.com/send?phone=...), esté agendado o no.
+// Pero una imagen adjunta solo va directo a un chat que ya existe. Por eso, con imagen, se manda en dos pasos:
+// 1) se abre el chat con el mensaje (funciona siempre) y 2) se adjunta la imagen a ese chat, que ya quedó creado.
+let waStepJob = null;
+
+function sendImageToWhatsApp({ base64, phone, text, fileName, what, to = '' }) {
+  if (!androidBridge || typeof androidBridge.shareFileToWhatsApp !== 'function') return false;
+  const target = normalizePhone(phone) ? whatsappPhone(phone) : '';
+  if (!target) {
+    // Sin teléfono: WhatsApp muestra la lista de chats para elegir.
+    androidBridge.shareFileToWhatsApp(base64, 'image/png', '', text, fileName);
+    return true;
+  }
+  waStepJob = { base64, target, text, fileName, what, chatOpened: false };
+  const html = `${sheetHead('WhatsApp', `Mandar ${esc(what)}`, `A ${esc(to || phone)}. Funciona aunque no la tengas agendada.`, { line: false })}
+    <div class="sheet-scroll">
+      <ol class="wa-steps">
+        <li class="wa-step" id="wa-step-chat">
+          <button type="button" class="btn btn-gold" data-wa-step="chat"><span class="wa-num" aria-hidden="true">1</span>Abrir el chat y mandar el mensaje</button>
+          <small>Se abre WhatsApp con el mensaje ya escrito. Tocá enviar y volvé a la app.</small>
+        </li>
+        <li class="wa-step" id="wa-step-file">
+          <button type="button" class="btn" data-wa-step="file"><span class="wa-num" aria-hidden="true">2</span>Mandar ${esc(what)}</button>
+          <small>La imagen va a ese chat. Si WhatsApp te muestra la lista, el chat está primero arriba.</small>
+        </li>
+      </ol>
+      <button type="button" class="btn-link" data-wa-step="together">Ya la tengo agendada: mandar todo junto</button>
+    </div>
+    <div class="sheet-plain-foot"><button type="button" class="btn grow" data-action="close-sheet">Listo</button></div>`;
+  openSheet('whatsapp-steps', html);
+  return true;
+}
+
+function handleWhatsAppStep(step) {
+  const job = waStepJob;
+  if (!job || !androidBridge) return;
+  if (step === 'chat') {
+    androidBridge.openWhatsAppChat(job.target, job.text);
+    job.chatOpened = true;
+    const chat = document.querySelector('#wa-step-chat');
+    const file = document.querySelector('#wa-step-file');
+    chat?.classList.add('is-done');
+    chat?.querySelector('.btn')?.classList.remove('btn-gold');
+    file?.querySelector('.btn')?.classList.add('btn-gold');
+    return;
+  }
+  if (step === 'file') {
+    androidBridge.shareFileToWhatsApp(job.base64, 'image/png', job.target, job.chatOpened ? '' : job.text, job.fileName);
+    document.querySelector('#wa-step-file')?.classList.add('is-done');
+    return;
+  }
+  if (step === 'together') {
+    androidBridge.shareFileToWhatsApp(job.base64, 'image/png', job.target, job.text, job.fileName);
+    closeSheet();
+  }
+}
+
 // Puente con la app de Android (solo existe dentro de la app instalada).
 const androidBridge = typeof window !== 'undefined' && window.SpazioAndroid ? window.SpazioAndroid : null;
 
@@ -5438,10 +5494,14 @@ async function shareReceipt() {
   const imageName = receiptFileName().replace(/\.pdf$/, '.png');
   const phone = normalizePhone(info.phone) ? whatsappPhone(info.phone) : '';
   if (androidBridge && typeof androidBridge.shareFileToWhatsApp === 'function') {
-    androidBridge.shareFileToWhatsApp(shareUrl.split(',')[1], 'image/png', phone, text, imageName);
-    // Si algún celular no muestra el texto junto a la imagen: queda copiado y hay un botón para mandarlo aparte.
-    const step = sheet.querySelector('#receipt-text-step');
-    if (step) step.hidden = false;
+    if (!phone) {
+      androidBridge.shareFileToWhatsApp(shareUrl.split(',')[1], 'image/png', '', text, imageName);
+      // Si algún celular no muestra el texto junto a la imagen: queda copiado y hay un botón para mandarlo aparte.
+      const step = sheet.querySelector('#receipt-text-step');
+      if (step) step.hidden = false;
+      return;
+    }
+    sendImageToWhatsApp({ base64: shareUrl.split(',')[1], phone: info.phone, text, fileName: imageName, what: 'el comprobante', to: info.clientName || '' });
     return;
   }
   if (androidBridge) {
@@ -6867,6 +6927,8 @@ document.addEventListener('click', (event) => {
   if (extraPro) { updateExtras(extraPro.closest('form'), (extras) => { const item = extras[Number(extraPro.dataset.extraPro)]; if (item) item.professionalId = extraPro.dataset.pro; }); return; }
   const giftOpen = target.closest('[data-giftcard-open]');
   if (giftOpen) { openGiftCardSheet(giftOpen.dataset.giftcardOpen); return; }
+  const waStep = target.closest('[data-wa-step]');
+  if (waStep) { handleWhatsAppStep(waStep.dataset.waStep); return; }
   const stampPrize = target.closest('[data-stamp-prize]');
   if (stampPrize) { if (canEditSettings()) openStampPrizeSheet(stampPrize.dataset.stampPrize); else settingsBlockedToast(); return; }
   const clientNudge = target.closest('[data-client-nudge]');

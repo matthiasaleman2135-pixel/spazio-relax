@@ -1414,3 +1414,13 @@ label:has(> input[data-dpick]), div:has(> input[data-dpick]) { position: relativ
   #page-root[data-page="finances"] > .gift-block, #page-root[data-page="finances"] > .promo-block { grid-column: span 2; }
 }
 @keyframes srPop { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* WhatsApp en dos pasos (sirve aunque la clienta no esté agendada) */
+.wa-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.wa-step { display: flex; flex-direction: column; gap: 6px; }
+.wa-step .btn { justify-content: flex-start; gap: 12px; min-height: 54px; padding: 0 16px; text-align: left; }
+.wa-step small { padding: 0 4px; font: 400 13px/1.45 var(--sans); color: var(--muted); }
+.wa-num { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, .3); border: 1px solid currentColor; font: 700 14px var(--sans); }
+.wa-step.is-done .wa-num { background: #2f9e62; border-color: #2f9e62; color: #fff; font-size: 0; }
+.wa-step.is-done .wa-num::after { content: "✓"; font-size: 15px; }
+.wa-step.is-done small { color: #2f7a52; }
