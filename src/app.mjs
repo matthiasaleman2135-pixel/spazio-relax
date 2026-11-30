@@ -2719,6 +2719,50 @@ function giftBlock() {
   </section>`;
 }
 
+
+// ---------- Elegir una clienta guardada al vender (gift card, cuponera, promoción) ----------
+// Se escribe parte del nombre (o del teléfono) y aparecen las clientas que coinciden; al tocarla se completa todo.
+function saleClientMatches(text) {
+  const query = normalizeName(text);
+  const digits = normalizePhone(text);
+  if (!query && digits.length < 3) return [];
+  return clientProfiles
+    .filter((profile) => profile?.name && ((query && normalizeName(profile.name).includes(query)) || (digits.length >= 3 && normalizePhone(profile.phone ?? '').includes(digits))))
+    .filter((profile) => normalizeName(profile.name) !== query)
+    .sort((a, b) => (normalizeName(a.name).startsWith(query) ? 0 : 1) - (normalizeName(b.name).startsWith(query) ? 0 : 1) || a.name.localeCompare(b.name, 'es-UY'))
+    .slice(0, 6);
+}
+
+function renderSaleSuggestions(input, show = true) {
+  const list = input?.closest('.suggest-wrap')?.querySelector('.suggest-list');
+  if (!list) return;
+  const matches = show ? saleClientMatches(input.value) : [];
+  const query = normalizeName(input.value);
+  list.innerHTML = matches.map((profile, index) => `<li class="suggest-option ${index === 0 ? 'is-active' : ''}" role="option" data-sale-client="${esc(profileKey(profile))}" data-for="${esc(input.name)}"><span>${highlightMatch(profile.name, query)}</span><small>${esc(profile.phone || 'sin teléfono')}</small></li>`).join('');
+  list.hidden = !matches.length;
+  input.setAttribute('aria-expanded', String(matches.length > 0));
+}
+
+function hideSaleSuggestions(except = null) {
+  document.querySelectorAll('.sale-name-wrap .suggest-list:not([hidden])').forEach((list) => {
+    if (list === except) return;
+    list.hidden = true;
+    list.closest('.suggest-wrap')?.querySelector('input')?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function chooseSaleClient(option) {
+  const form = option.closest('form');
+  const input = form?.elements[option.dataset.for];
+  const profile = clientProfiles.find((item) => profileKey(item) === option.dataset.saleClient);
+  if (!input || !profile) return;
+  input.value = profile.name;
+  const phoneField = input.dataset.clientSuggest ? form.elements[input.dataset.clientSuggest] : null;
+  if (phoneField && profile.phone) phoneField.value = profile.phone;
+  renderSaleSuggestions(input, false);
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
 // ---------- Descuento al vender gift cards, cuponeras y promociones (0 a 100 %) ----------
 function saleDiscountHTML() {
   const chips = [0, 10, 20, 50, 100].map((value) => `<button type="button" class="chip" data-sale-discount="${value}" ${pressed(value === 0)}>${value ? `${value} %` : 'Sin descuento'}</button>`).join('');
@@ -2793,10 +2837,18 @@ function openGiftSellSheet() {
         </div>
         <label class="field">Precio que pagó (UYU)<input class="input-big" name="sessionPrice" type="text" inputmode="decimal" maxlength="12" placeholder="0"><span class="hint" id="gift-session-hint">Se calcula con el precio del servicio; lo podés cambiar.</span></label>
       </div>
-      <label class="field">¿Para quién es? <span class="optional">(opcional)</span><input name="recipientName" type="text" maxlength="60" placeholder="Nombre de quien la recibe"></label>
+      <div class="field suggest-wrap sale-name-wrap">
+        <label for="sale-recipientName">¿Para quién es? <span class="optional">(opcional)</span></label>
+        <input id="sale-recipientName" name="recipientName" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Escribí el nombre o elegí una clienta" data-client-suggest="recipientPhone" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sale-recipientName-list">
+        <ul class="suggest-list" id="sale-recipientName-list" role="listbox" hidden></ul>
+      </div>
       <label class="field">Teléfono de quien la recibe <span class="optional">(opcional)</span><input name="recipientPhone" type="tel" inputmode="tel" maxlength="20" placeholder="09X XXX XXX">
         <span class="hint">Se guarda como clienta y la gift card se le manda por WhatsApp.</span></label>
-      <label class="field">¿Quién la regala? <span class="optional">(opcional)</span><input name="buyerName" type="text" maxlength="60" placeholder="Nombre de quien la compra"></label>
+      <div class="field suggest-wrap sale-name-wrap">
+        <label for="sale-buyerName">¿Quién la regala? <span class="optional">(opcional)</span></label>
+        <input id="sale-buyerName" name="buyerName" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Nombre de quien la compra" data-client-suggest="" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sale-buyerName-list">
+        <ul class="suggest-list" id="sale-buyerName-list" role="listbox" hidden></ul>
+      </div>
       <label class="field">Dedicatoria <span class="optional">(opcional)</span><input name="note" type="text" maxlength="120" placeholder="Ej. ¡Feliz cumple!"></label>
       ${saleDiscountHTML()}
       <div class="group sale-pay"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
@@ -3119,9 +3171,17 @@ function openCouponEditor(mode = 'sell', templateId = '', variant = 'cuponera') 
       </div>
       <label class="field">Precio de la ${W.one} (UYU)<input class="input-big" name="price" type="text" inputmode="decimal" maxlength="12" placeholder="0" value="${template ? esc(String(template.price)) : ''}"><span class="hint" id="coupon-price-hint"></span></label>
       ${mode === 'sell' ? `
-      <label class="field">Clienta que la usa<input name="recipientName" type="text" maxlength="60" placeholder="Nombre de la clienta"></label>
+      <div class="field suggest-wrap sale-name-wrap">
+        <label for="sale-recipientName">Clienta que la usa</label>
+        <input id="sale-recipientName" name="recipientName" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Escribí el nombre o elegí una clienta" data-client-suggest="recipientPhone" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sale-recipientName-list">
+        <ul class="suggest-list" id="sale-recipientName-list" role="listbox" hidden></ul>
+      </div>
       <label class="field">Teléfono <span class="optional">(opcional)</span><input name="recipientPhone" type="tel" inputmode="tel" maxlength="20" placeholder="09X XXX XXX"><span class="hint">Se guarda como clienta y le mandás la cuponera por WhatsApp.</span></label>
-      <label class="field">¿Quién la regala? <span class="optional">(opcional)</span><input name="buyerName" type="text" maxlength="60" placeholder="Solo si es un regalo"></label>
+      <div class="field suggest-wrap sale-name-wrap">
+        <label for="sale-buyerName">¿Quién la regala? <span class="optional">(opcional)</span></label>
+        <input id="sale-buyerName" name="buyerName" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Solo si es un regalo" data-client-suggest="" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sale-buyerName-list">
+        <ul class="suggest-list" id="sale-buyerName-list" role="listbox" hidden></ul>
+      </div>
       ${saleDiscountHTML()}
       <div class="group sale-pay"><span class="label">¿Cómo la pagó?</span><div class="chip-grid">${payChips('cash')}</div></div>
       <label class="check-row"><input type="checkbox" name="saveTemplate"> ${promo ? 'Guardar también como promoción' : 'Guardar también como modelo'}</label>` : ''}
@@ -6480,7 +6540,7 @@ function testNotification() {
 
 // ---------- Botón "atrás" de Android ----------
 window.spazioHandleBack = () => {
-  const list = document.querySelector('#name-suggestions:not([hidden]), #client-suggestions:not([hidden])');
+  const list = document.querySelector('#name-suggestions:not([hidden]), #client-suggestions:not([hidden]), .sale-name-wrap .suggest-list:not([hidden])');
   if (list) { list.hidden = true; return true; }
   if (sheet.open) {
     if (sheetState?.kind === 'client-form' && sheetState.editingClientKey) { openClientSheet(sheetState.editingClientKey); return true; }
@@ -7369,6 +7429,7 @@ document.addEventListener('input', (event) => {
   if (box && box.dataset.kind === 'submit') { box.hidden = true; box.dataset.kind = ''; }
   if (form?.id === 'appointment-form' && target.name === 'clientName') { fillClientProfileFromName(); renderNameSuggestions(true); }
   if (form?.id === 'income-form') updateDiscountUI();
+  if (target.matches?.('[data-client-suggest]')) renderSaleSuggestions(target);
   if ((form?.id === 'giftcard-form' || form?.id === 'coupon-form') && ['discountPercent', 'amount', 'sessionPrice', 'price', 'giftSessions'].includes(target.name)) setTimeout(() => updateSaleDiscount(form), 0);
   if (form?.id === 'giftcard-form' && (target.name === 'giftSessions' || target.name === 'sessionPrice')) {
     if (target.name === 'sessionPrice') target.dataset.manual = 'true';
@@ -7457,6 +7518,21 @@ document.addEventListener('submit', (event) => {
   if (form.id === 'settings-form') submitSettingsForm(form);
   if (form.id === 'pro-edit-form') submitProEditForm(form);
   if (form.id === 'msg-form') submitMessageForm(form);
+});
+
+// Sugerencias de clientas al vender: Enter elige la primera, Escape cierra la lista.
+document.addEventListener('keydown', (event) => {
+  if (!event.target.matches?.('[data-client-suggest]')) return;
+  const list = event.target.closest('.suggest-wrap')?.querySelector('.suggest-list');
+  if (!list || list.hidden) return;
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    const first = list.querySelector('[data-sale-client]');
+    if (first) chooseSaleClient(first);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    renderSaleSuggestions(event.target, false);
+  }
 });
 
 // Sugerencias de nombre dentro del formulario de turno.
@@ -7563,6 +7639,13 @@ document.addEventListener('pointerdown', (event) => {
     chooseProfileForForm(nameOption.dataset.nameOption);
     return;
   }
+  const saleOption = event.target.closest('[data-sale-client]');
+  if (saleOption) {
+    event.preventDefault();
+    chooseSaleClient(saleOption);
+    return;
+  }
+  hideSaleSuggestions(event.target.closest('.sale-name-wrap')?.querySelector('.suggest-list'));
   if (!event.target.closest('.name-wrap')) renderNameSuggestions(false);
   if (!event.target.closest('.agenda-search')) {
     const parts = typeaheadParts();
