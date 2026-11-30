@@ -1,0 +1,33 @@
+SPAZIO RELAX - VERSIÓN PARA COMPUTADORA
+=======================================
+
+Es la misma app de los celulares, con los mismos usuarios y los mismos datos.
+Para usarla en la PC hay que subir esta carpeta a un sitio web (con https).
+Netlify y Cloudflare Pages lo hacen gratis.
+
+CÓMO PUBLICARLA (una sola vez, con Netlify)
+1. Entrar a https://app.netlify.com/drop y crear una cuenta gratis (o entrar con Google/GitHub).
+2. Arrastrar ESTA CARPETA entera (la que tiene index.html) a la página.
+3. Netlify da una dirección del tipo https://algo-al-azar.netlify.app
+   En "Site configuration" se le puede cambiar el nombre, por ejemplo spazio-relax.netlify.app
+4. Abrir esa dirección en Chrome o Edge e iniciar sesión con el usuario de siempre.
+
+INSTALARLA COMO PROGRAMA
+- En Chrome o Edge, con la app abierta: menú (los tres puntos) > "Instalar Spazio Relax"
+  (o el ícono de instalar en la barra de direcciones).
+- Queda el ícono de la flor en el escritorio y se abre en su propia ventana.
+
+DIFERENCIAS CON EL CELULAR
+- WhatsApp: se abre WhatsApp Web / de escritorio con el mensaje escrito. Las imágenes
+  (comprobante, tarjeta de sellos, gift card) quedan copiadas: en el chat apretar Ctrl+V.
+- El PDF del comprobante y el Excel de finanzas se guardan en la carpeta Descargas.
+- Los avisos a las 9:00 (turnos sin cerrar, cumpleaños) son del celular; en la PC se ven
+  como carteles dentro de la app.
+
+ACTUALIZAR
+Cuando haya una versión nueva, se vuelve a arrastrar la carpeta nueva en Netlify
+(Deploys > arrastrar la carpeta). La dirección no cambia.
+
+SEGURIDAD
+La dirección es pública, pero sin usuario y contraseña del equipo no se ve nada:
+los permisos los controla la base de datos.
