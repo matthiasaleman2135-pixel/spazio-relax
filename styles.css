@@ -1228,7 +1228,6 @@ label:has(> input[data-dpick]), div:has(> input[data-dpick]) { position: relativ
 .set-color-0 { --c: #6B7FB5; } .set-color-1 { --c: #4F8A72; } .set-color-2 { --c: #8A5BB0; }
 .set-color-3 { --c: #C0703A; } .set-color-4 { --c: #3F8BA3; } .set-color-5 { --c: #A44A4A; }
 /* Exportar a Excel */
-.export-btn { align-self: center; min-height: 38px; padding: 0 14px 0 34px; border: 1px solid #cfe3d4; border-radius: 19px; background: #f1f8f2 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231d6f42' stroke-width='1.8' stroke-linecap='round'%3E%3Crect x='4' y='3' width='16' height='18' rx='2'/%3E%3Cpath d='M9 8l6 8M15 8l-6 8'/%3E%3C/svg%3E") no-repeat 12px center / 16px; font: 600 13px var(--sans); color: #1d6f42; }
 .closed-card { box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; margin: 0 0 10px; padding: 12px 14px; border: 1px dashed #d9cfc2; border-radius: 16px; background: repeating-linear-gradient(135deg, #faf7f2, #faf7f2 8px, #f2ede5 8px, #f2ede5 16px); }
 .closed-card strong { font: 600 14.5px var(--sans); color: var(--ink); }
 .closed-card small { font: 400 12.5px var(--sans); color: var(--muted); }

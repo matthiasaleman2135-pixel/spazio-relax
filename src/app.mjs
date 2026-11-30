@@ -580,11 +580,23 @@ function myProfessionalIdSafe() {
   try { return myProfessionalId; } catch { return null; }
 }
 
+// Los ajustes del local los cambia solo Mónica (la dueña de la cuenta). Sin base compartida, quien usa el celular.
+function canEditSettings() {
+  if (!sharedMode) return !isProUser();
+  try { return isOwner; } catch { return false; }
+}
+
+function settingsBlockedToast() {
+  showToast('Los ajustes del local los cambia solo Mónica.');
+}
+
 function saveSettings(next) {
+  if (!canEditSettings()) { settingsBlockedToast(); return false; }
   appSettings = normalizeSettings({ ...appSettings, ...next });
   try { storage?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(appSettings)); } catch { /* respaldo local */ }
   applySettings();
   pushSync('settings', [appSettings]);
+  return true;
 }
 applySettings();
 
@@ -1501,6 +1513,7 @@ function pctText(value) {
 }
 
 function openSettingsSheet(notice = '') {
+  if (!canEditSettings()) { settingsBlockedToast(); return; }
   if (isProUser()) { proBlockedToast(); return; }
   const missing = sync?.isMissing?.('settings');
   const items = SETTINGS_SECTIONS.map(([id, title, summary]) => `<button type="button" class="set-item" data-settings-section="${id}">
@@ -1521,6 +1534,7 @@ function setField(name, label, value, suffix, opts = '') {
 }
 
 function openSettingsSection(section, notice = '') {
+  if (!canEditSettings()) { settingsBlockedToast(); return; }
   if (isProUser()) { proBlockedToast(); return; }
   if (section === 'team') { openTeamSettings(notice); return; }
   if (section === 'messages') { openMessagesSettings(notice); return; }
@@ -1794,9 +1808,20 @@ function submitProEditForm(form) {
 
 // ---------- Ausencias de las profesionales ----------
 // Días u horas en que una profesional no atiende (ej. "Yamila, lunes 30: acto del hijo").
-// La profesional carga y cambia las suyas; el local, las de todas. En esos horarios no se le puede agendar.
+// Cualquiera del equipo puede cargarlas, pero cada ausencia solo la cambia o la borra quien la cargó.
+// En esos horarios no se le puede agendar.
 function canEditTimeOff(off) {
-  return !isProUser() || off?.professionalId === myProfessionalId;
+  if (!off) return true;
+  if (!sharedMode) return !isProUser() || off.professionalId === myProfessionalId;
+  if (off.createdByEmail) return off.createdByEmail === currentUserEmail;
+  // Ausencias cargadas antes de guardar el correo de quien las hizo: la profesional de esa ausencia o quien figura como autora.
+  if (isProUser()) return off.professionalId === myProfessionalId;
+  return Boolean(off.createdBy) && off.createdBy === accountName();
+}
+
+function timeOffAuthorBlockedToast(off) {
+  const who = off?.createdBy && !['Este celular', 'Equipo'].includes(off.createdBy) ? off.createdBy : 'quien la cargó';
+  showToast(`Esta ausencia solo la puede cambiar o borrar ${who}.`);
 }
 
 function timeOffForDay(dateKey, proId = 'all') {
@@ -1846,7 +1871,7 @@ function openTimeOffSheet(id) {
   const html = `${sheetHead('Ausencia', `${name} no atiende`, esc(capitalize(timeOffWhen(off))), { line: false })}
     <div class="sheet-scroll">
       ${off.reason ? `<p class="off-reason">${esc(off.reason)}</p>` : ''}
-      <p class="hint">En ese horario no se le pueden agendar turnos${off.createdBy && !['Este celular', 'Equipo'].includes(off.createdBy) ? `. Lo cargó ${esc(off.createdBy)}` : ''}.</p>
+      <p class="hint">En ese horario no se le pueden agendar turnos${off.createdBy && !['Este celular', 'Equipo'].includes(off.createdBy) ? `. Lo cargó ${esc(off.createdBy)}` : ''}.${canEditTimeOff(off) ? '' : ' Solo quien la cargó la puede cambiar o borrar.'}</p>
       ${clashes.length ? `<p class="alert">Ya ${clashes.length === 1 ? 'tiene 1 turno' : `tiene ${clashes.length} turnos`} en ese horario. Avisale a ${clashes.length === 1 ? 'la clienta' : 'las clientas'} y cambialo${clashes.length === 1 ? '' : 's'} de día, de hora o de profesional.</p><div class="overdue-list">${rows}</div>` : ''}
     </div>
     <div class="sheet-plain-foot"><button type="button" class="btn" data-action="close-sheet">Cerrar</button>${canEditTimeOff(off) ? `<button type="button" class="btn btn-gold grow" data-timeoff-edit="${esc(off.id)}">Modificar</button>` : ''}</div>`;
@@ -1855,7 +1880,7 @@ function openTimeOffSheet(id) {
 
 function openTimeOffForm(id = null, preset = {}) {
   const off = id ? timeOffList.find((item) => item.id === id) : null;
-  if (off && !canEditTimeOff(off)) { proBlockedToast(); return; }
+  if (off && !canEditTimeOff(off)) { timeOffAuthorBlockedToast(off); return; }
   const proId = off?.professionalId ?? (isProUser() ? myProfessionalId : preset.professionalId ?? (currentProfessional !== 'all' ? currentProfessional : ''));
   const allDay = off ? off.allDay !== false : true;
   const date = off?.date ?? preset.date ?? selectedDate;
@@ -1909,7 +1934,7 @@ function submitTimeOffForm(form) {
   try {
     const professionalId = isProUser() ? myProfessionalId : values.professionalId;
     const current = values.offId ? timeOffList.find((item) => item.id === values.offId) : null;
-    if (current && !canEditTimeOff(current)) throw new Error('Solo podés cambiar tus ausencias.');
+    if (current && !canEditTimeOff(current)) throw new Error('Esta ausencia solo la puede cambiar quien la cargó.');
     const allDay = values.allDay !== 'false';
     const clean = normalizeTimeOff({ date: values.date, from: values.from, to: values.to, reason: values.reason, professionalId, allDay, endDate: allDay ? values.endDate : '' });
     const now = new Date().toISOString();
@@ -1918,6 +1943,7 @@ function submitTimeOffForm(form) {
       ...clean,
       id: current?.id ?? globalThis.crypto?.randomUUID?.() ?? `ausencia-${Date.now()}`,
       createdBy: current?.createdBy ?? (isProUser() ? getProfessional(myProfessionalId)?.name : accountName()),
+      ...(current?.createdByEmail || currentUserEmail ? { createdByEmail: current?.createdByEmail || currentUserEmail } : {}),
       createdAt: current?.createdAt ?? now,
       updatedAt: now,
     };
@@ -1949,7 +1975,7 @@ function submitTimeOffForm(form) {
 function deleteTimeOff(id) {
   const off = timeOffList.find((item) => item.id === id);
   if (!off) return;
-  if (!canEditTimeOff(off)) { proBlockedToast(); return; }
+  if (!canEditTimeOff(off)) { timeOffAuthorBlockedToast(off); return; }
   timeOffList = timeOffList.filter((item) => item.id !== id);
   saveTimeOff();
   closeSheet();
@@ -2050,7 +2076,7 @@ function stampCardHTML(profile, key) {
     </div>
     <div class="two-btns">
       ${card.ready ? `<button type="button" class="btn btn-gold" data-stamp-redeem="${key}">Entregar premio</button>` : ''}
-      <button type="button" class="btn btn-wash" data-stamp-prize="${key}">Cambiar premio</button>
+      ${canEditSettings() ? `<button type="button" class="btn btn-wash" data-stamp-prize="${key}">Cambiar premio</button>` : ''}
     </div>
     <button type="button" class="btn btn-whatsapp stamp-share" data-stamp-share="${key}">${ICON.whatsapp}Enviarle sus sellos por WhatsApp</button>`;
 }
@@ -3323,7 +3349,7 @@ function renderFinancesPage() {
   const seg = (value, label) => `<button type="button" data-finance-filter="${value}" ${pressed(financeTypeFilter === value)}>${label}</button>`;
   const modeSeg = (value, label) => `<button type="button" data-finance-mode="${value}" ${pressed(financeMode === value)}>${label}</button>`;
   const isCurrent = period.startDate <= today && today <= period.endDate;
-  return `<section class="page-head-row"><div><p class="eyebrow">Control del local</p><h1 class="page-title">Ingresos y egresos</h1></div>${isProUser() ? '' : '<button type="button" class="export-btn" data-action="open-export">Excel</button>'}</section>
+  return `<section class="page-head-row"><div><p class="eyebrow">Control del local</p><h1 class="page-title">Ingresos y egresos</h1></div></section>
     <div class="segmented" role="group" aria-label="Ver por">${modeSeg('day', 'Día')}${modeSeg('week', 'Semana')}${modeSeg('month', 'Mes')}</div>
     <div class="month-nav">
       <button type="button" data-action="previous-month" aria-label="${unit === 'semana' ? 'Semana anterior' : `${capitalize(unit)} anterior`}">${ICON.left}</button>
@@ -4761,220 +4787,11 @@ function submitIncomeForm(form) {
   }
 }
 
-// ---------- Exportar finanzas a Excel (.xlsx) ----------
-// Arma el archivo acá mismo, sin programas extra: un .xlsx es un .zip con unas hojas en XML.
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes) {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-// Zip sin compresión (alcanza para Excel).
-function zipFiles(files) {
-  const encoder = new TextEncoder();
-  const chunks = [];
-  const central = [];
-  let offset = 0;
-  for (const file of files) {
-    const name = encoder.encode(file.name);
-    const data = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
-    const crc = crc32(data);
-    const local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
-    local.setUint16(8, 0, true); local.setUint16(10, 0, true); local.setUint16(12, 0x21, true);
-    local.setUint32(14, crc, true); local.setUint32(18, data.length, true); local.setUint32(22, data.length, true);
-    local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
-    chunks.push(new Uint8Array(local.buffer), name, data);
-    const entry = new DataView(new ArrayBuffer(46));
-    entry.setUint32(0, 0x02014b50, true); entry.setUint16(4, 20, true); entry.setUint16(6, 20, true); entry.setUint16(8, 0x0800, true);
-    entry.setUint16(10, 0, true); entry.setUint16(12, 0, true); entry.setUint16(14, 0x21, true);
-    entry.setUint32(16, crc, true); entry.setUint32(20, data.length, true); entry.setUint32(24, data.length, true);
-    entry.setUint16(28, name.length, true); entry.setUint32(42, offset, true);
-    central.push(new Uint8Array(entry.buffer), name);
-    offset += 30 + name.length + data.length;
-  }
-  const centralSize = central.reduce((sum, part) => sum + part.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
-  end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
-  const parts = [...chunks, ...central, new Uint8Array(end.buffer)];
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) { out.set(part, at); at += part.length; }
-  return out;
-}
-
-const xmlEsc = (value) => String(value ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-
-function colName(index) {
-  let name = '';
-  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
-  return name;
-}
-
-// rows: arrays de celdas; celda = texto, número, o { v, s } (s: 1 negrita, 2 plata, 3 plata negrita, 4 título).
-function sheetXML(rows, widths = []) {
-  const body = rows.map((row, r) => `<row r="${r + 1}">${row.map((cell, c) => {
-    if (cell === null || cell === undefined || cell === '') return '';
-    const value = typeof cell === 'object' ? cell.v : cell;
-    const style = typeof cell === 'object' && cell.s ? ` s="${cell.s}"` : '';
-    const ref = `${colName(c)}${r + 1}`;
-    if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${style}><v>${value}</v></c>`;
-    return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEsc(value)}</t></is></c>`;
-  }).join('')}</row>`).join('');
-  const cols = widths.length ? `<cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('')}</cols>` : '';
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${body}</sheetData></worksheet>`;
-}
-
-function buildXlsx(sheets) {
-  const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-    + '<numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;$&quot; #,##0.00"/></numFmts>'
-    + '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
-    + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF6EBCB"/></patternFill></fill></fills>'
-    + '<borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    + '<cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1"/>'
-    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="0" borderId="0" applyNumberFormat="1" applyFont="1"/>'
-    + '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
-  const files = [
-    { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
-    { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
-    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((sheet, i) => `<sheet name="${xmlEsc(sheet.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>` },
-    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>` },
-    { name: 'xl/styles.xml', data: styles },
-    ...sheets.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXML(sheet.rows, sheet.widths) })),
-  ];
-  return zipFiles(files);
-}
-
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const money2 = (value) => Math.round(Number(value || 0) * 100) / 100;
-const dmy = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
-
-function financeExportData() {
-  const period = financeRange();
-  const entries = financialEntries
-    .filter((entry) => entry.date >= period.startDate && entry.date <= period.endDate)
-    .sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
-  const summary = summarizeFinancialEntries(financialEntries, period);
-  const H = (text) => ({ v: text, s: 1 });
-  const M = (value) => ({ v: money2(value), s: 2 });
-  const moves = [[
-    H('Fecha'), H('Tipo'), H('Motivo'), H('Detalle'), H('Clienta'), H('Servicio'), H('Profesional'), H('Forma de pago'),
-    H('Precio'), H('Descuento'), H('Pagado antes (seña, gift card, cuponera)'), H('Cobrado a la clienta'), H('Comisión %'), H('Comisión $'), H('Entra a la caja'), H('Gasto'),
-  ]];
-  const byMethod = new Map();
-  const byPro = new Map();
-  for (const entry of entries) {
-    const income = entry.type === 'income';
-    const appointment = entry.appointmentId ? enrichAppointments(appointments.filter((item) => item.id === entry.appointmentId))[0] : null;
-    const prepaid = Number(entry.giftCardAmount || 0) + Number(entry.couponAmount || 0) + Number(entry.depositAmount || 0);
-    const method = income && cashAmount(entry) <= 0 && prepaid > 0 ? 'Pagado antes' : (paymentMethodLabels[entry.restMethod ?? entry.paymentMethod] ?? entry.paymentMethod ?? '');
-    const net = income ? netAmount(entry) : 0;
-    moves.push([
-      dmy(entry.date), income ? 'Ingreso' : 'Egreso', entryKindLabel(entry), entry.description || '',
-      appointment?.clientName ?? '', appointment?.serviceName ?? '', appointment ? (appointment.professionalName ?? getProfessional(appointment.professionalId)?.name ?? '') : '', method,
-      income ? M(entry.subtotal || entry.amount) : '', income && entry.discountAmount > 0 ? M(entry.discountAmount) : '', income && prepaid > 0 ? M(prepaid) : '',
-      income ? M(cashAmount(entry)) : '', income && entry.feePercent ? entry.feePercent : '', income && entry.feeAmount ? M(entry.feeAmount) : '',
-      income ? M(net) : '', income ? '' : M(entry.amount),
-    ]);
-    if (income) {
-      const row = byMethod.get(method) ?? { count: 0, charged: 0, fees: 0, net: 0 };
-      row.count += 1; row.charged += cashAmount(entry); row.fees += Number(entry.feeAmount || 0); row.net += net;
-      byMethod.set(method, row);
-      if (appointment && entry.category === 'servicios') {
-        const name = appointment.professionalName ?? getProfessional(appointment.professionalId)?.name ?? 'Sin asignar';
-        const pro = byPro.get(name) ?? { count: 0, total: 0 };
-        pro.count += Math.max(1, Number(entry.groupSize) ? 1 : 1);
-        pro.total += Number(entry.subtotal || entry.amount || 0) - Number(entry.discountAmount || 0);
-        byPro.set(name, pro);
-      }
-    }
-  }
-  const resumen = [
-    [{ v: `${BUSINESS_NAME} · Finanzas`, s: 4 }],
-    ['Período', financeRangeLabel(period)],
-    ['Período (fechas)', `${dmy(period.startDate)} al ${dmy(period.endDate)}`],
-    ['Generado', dmy(today)],
-    [],
-    [H('Resumen'), H('')],
-    ['Ingresos (lo que entra a la caja)', { v: money2(summary.income), s: 3 }],
-    ['Comisiones de medios de pago', M(summary.fees)],
-    ['Egresos', { v: money2(summary.expenses), s: 3 }],
-    ['Balance', { v: money2(summary.balance), s: 3 }],
-    ['Cantidad de cobros', summary.incomeCount],
-    ['Cantidad de gastos', summary.expenseCount],
-    [],
-    [H('Por forma de pago'), H('Cobros'), H('Cobrado'), H('Comisión'), H('Entra a la caja')],
-    ...[...byMethod.entries()].sort((a, b) => b[1].charged - a[1].charged).map(([name, row]) => [name, row.count, M(row.charged), M(row.fees), M(row.net)]),
-    [],
-    [H('Servicios por profesional'), H('Cobros'), H('Facturado (con descuentos)')],
-    ...[...byPro.entries()].sort((a, b) => b[1].total - a[1].total).map(([name, row]) => [name, row.count, M(row.total)]),
-    [],
-    ['Los comprobantes que entrega la app no son facturas fiscales.'],
-  ];
-  const fileName = `finanzas-spazio-relax-${period.startDate}${period.endDate !== period.startDate ? `-al-${period.endDate}` : ''}.xlsx`;
-  return {
-    fileName, period, count: entries.length,
-    bytes: buildXlsx([
-      { name: 'Resumen', rows: resumen, widths: [36, 14, 16, 14, 16] },
-      { name: 'Movimientos', rows: moves, widths: [11, 9, 22, 30, 22, 24, 13, 15, 12, 12, 16, 14, 11, 12, 14, 12] },
-    ]),
-  };
-}
-
+// Bytes a base64 (para pasarle archivos al celular: el PDF del comprobante).
 function bytesToBase64(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(binary);
-}
-
-function exportFinances(mode = 'download') {
-  if (isProUser()) { proBlockedToast(); return; }
-  const data = financeExportData();
-  if (!data.count) { showToast('No hay movimientos en este período para exportar.'); return; }
-  if (androidBridge && mode === 'whatsapp' && typeof androidBridge.shareFileToWhatsApp === 'function') {
-    androidBridge.shareFileToWhatsApp(bytesToBase64(data.bytes), XLSX_MIME, '', `Finanzas de ${BUSINESS_NAME} · ${financeRangeLabel(data.period)}`, data.fileName);
-    return;
-  }
-  if (androidBridge && typeof androidBridge.saveFile === 'function') {
-    androidBridge.saveFile(bytesToBase64(data.bytes), XLSX_MIME, data.fileName);
-    return;
-  }
-  const url = URL.createObjectURL(new Blob([data.bytes], { type: XLSX_MIME }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = data.fileName;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  showToast(`Excel descargado: ${data.fileName}`);
-}
-
-function openExportSheet() {
-  if (isProUser()) { proBlockedToast(); return; }
-  const period = financeRange();
-  const count = financialEntries.filter((entry) => entry.date >= period.startDate && entry.date <= period.endDate).length;
-  const html = `${sheetHead('Exportar', 'Finanzas a Excel', esc(capitalize(financeRangeLabel(period))), { line: false })}
-    <div class="sheet-scroll">
-      <p class="hint">${count} ${count === 1 ? 'movimiento' : 'movimientos'}. El archivo trae dos hojas: <b>Resumen</b> (totales, comisiones, por forma de pago y por profesional) y <b>Movimientos</b> (uno por fila). Se abre con Excel, Google Sheets o el celular.</p>
-      <p class="hint">Para otro período, cambiá Día / Semana / Mes o las flechas en Finanzas antes de exportar.</p>
-    </div>
-    <div class="sheet-plain-foot">
-      ${androidBridge ? '<button type="button" class="btn" data-export="whatsapp">Por WhatsApp</button>' : ''}
-      <button type="button" class="btn btn-gold grow" data-export="download" ${count ? '' : 'disabled'}>Descargar</button>
-    </div>`;
-  openSheet('export', html);
 }
 
 // ---------- Textos de los mensajes de WhatsApp (se cambian en Ajustes) ----------
@@ -6346,7 +6163,7 @@ function openAccountSheet() {
     <div class="sync-status" data-state="${esc(syncState)}"><span class="sync-dot" aria-hidden="true"></span><div><strong>${esc(texts.title)}</strong><small>${esc(texts.detail)}</small></div></div>
     ${isProUser() ? `<p class="callout">Usuario de profesional (${esc(getProfessional(myProfessionalId)?.name ?? myProfessionalId)}): podés ver todo, confirmar o cancelar tus turnos y anotar en tus turnos y en la ficha de tus clientas. Agendar, cobrar y el resto de los cambios los hace el local.</p>` : ''}
     <div class="account-actions">
-      ${isProUser() ? '' : '<button type="button" class="btn btn-wash" data-action="open-settings">Ajustes del local · comisiones, horario, equipo</button>'}
+      ${canEditSettings() ? '<button type="button" class="btn btn-wash" data-action="open-settings">Ajustes del local · comisiones, horario, equipo</button>' : ''}
       <button type="button" class="btn" data-action="test-notification">Probar aviso de turno (1 h antes)</button>
       ${sharedMode ? '<button type="button" class="btn" data-action="change-password">Cambiar mi contraseña</button>' : ''}
       ${sharedMode && isOwner ? '<button type="button" class="btn btn-wash" data-action="open-team">Equipo · invitar o quitar personas</button>' : ''}
@@ -6642,7 +6459,7 @@ const PRO_BLOCKED = [
   '[data-action="new-appointment-for"]', '[data-action="new-appointment-service"]', '[data-action="pay-later"]',
   '[data-action="sell-giftcard"]', '[data-action="sell-coupon"]', '[data-action="sell-promo"]', '[data-action="promo-templates"]', '[data-action="promo-template-new"]', '[data-promo-sell]', '[data-action="new-discount"]', '[data-action="coupon-templates"]', '[data-action="coupon-template-new"]',
   '[data-action="reset-demo"]', '[data-action="open-team"]', '[data-action="open-settings"]', '[data-pro-edit]', '[data-settings-section]', '[data-msg-edit]',
-  '[data-entry-delete]', '[data-bday-send]', '[data-action="open-export"]', '[data-export]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
+  '[data-entry-delete]', '[data-bday-send]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
   '[data-service-edit]', '[data-service-delete]', '[data-discount-edit]', '[data-discount-delete]', '[data-client-edit]', '[data-client-delete]', '[data-ficha-open]',
   '[data-coupon-template]', '[data-coupon-template-edit]', '[data-coupon-template-delete]', '[data-deposit-outcome]',
 ].join(',');
@@ -6882,9 +6699,8 @@ document.addEventListener('click', (event) => {
     if (action === 'new-discount') openDiscountSheet();
     if (action === 'change-password') openPasswordSheet();
     if (action === 'open-team') openTeamSheet();
-    if (action === 'open-settings') openSettingsSheet();
+    if (action === 'open-settings') { if (canEditSettings()) openSettingsSheet(); else settingsBlockedToast(); }
     if (action === 'open-birthdays') openBirthdaysSheet();
-    if (action === 'open-export') openExportSheet();
     if (action === 'open-overdue') openOverdueSheet();
     if (action === 'new-timeoff') openTimeOffForm(null, { date: selectedDate });
     if (action === 'send-deposit-notice') {
@@ -7052,7 +6868,7 @@ document.addEventListener('click', (event) => {
   const giftOpen = target.closest('[data-giftcard-open]');
   if (giftOpen) { openGiftCardSheet(giftOpen.dataset.giftcardOpen); return; }
   const stampPrize = target.closest('[data-stamp-prize]');
-  if (stampPrize) { openStampPrizeSheet(stampPrize.dataset.stampPrize); return; }
+  if (stampPrize) { if (canEditSettings()) openStampPrizeSheet(stampPrize.dataset.stampPrize); else settingsBlockedToast(); return; }
   const clientNudge = target.closest('[data-client-nudge]');
   if (clientNudge) { sendNudge(clientNudge.dataset.clientNudge); return; }
   const clientFilterBtn = target.closest('[data-client-filter]');
@@ -7286,8 +7102,6 @@ document.addEventListener('click', (event) => {
     deleteService(serviceDelete.dataset.serviceDelete);
     return;
   }
-  const exportBtn = target.closest('[data-export]');
-  if (exportBtn) { exportFinances(exportBtn.dataset.export); return; }
   const bdaySend = target.closest('[data-bday-send]');
   if (bdaySend) { sendBirthdayGreeting(bdaySend.dataset.bdaySend); return; }
   const giftType = target.closest('[data-gift-type]');
@@ -7803,7 +7617,7 @@ function applyRemote(remote) {
       appSettings = normalizeSettings(general);
       try { storage?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(appSettings)); } catch { /* respaldo local */ }
       applySettings();
-    } else if (!isProUser() && JSON.stringify(appSettings) !== JSON.stringify(normalizeSettings({}))) {
+    } else if (canEditSettings() && JSON.stringify(appSettings) !== JSON.stringify(normalizeSettings({}))) {
       // La tabla recién se creó: se suben los ajustes que se cambiaron en este celular.
       setTimeout(() => pushSync('settings', [appSettings]), 0);
     }
