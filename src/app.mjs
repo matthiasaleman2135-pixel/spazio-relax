@@ -2610,6 +2610,10 @@ function openEntrySheet(id) {
     row(`Comisión ${paymentMethodLabels[entry.restMethod ?? entry.paymentMethod] ?? ''} (${String(entry.feePercent).replace(".", ",")} %)`, `−${formatMoney(entry.feeAmount)}`);
     row('Entra a la caja', formatMoney(netAmount(entry)));
   }
+  if (canChangeEntryMethod(entry)) {
+    if (entry.methodChangedAt) row('Forma de pago cambiada', `${formatShortDate(localDateKey(new Date(entry.methodChangedAt)))}${entry.methodChangedFrom ? ` (antes: ${paymentMethodLabels[entry.methodChangedFrom] ?? entry.methodChangedFrom})` : ''}`);
+    actions.unshift(`<button type="button" class="btn btn-wash" data-entry-method="${esc(entry.id)}">Cambiar forma de pago</button>`);
+  }
   const amount = income ? netAmount(entry) : Number(entry.amount || 0);
   const html = `${sheetHead(income ? 'Ingreso' : 'Egreso', entry.description || entryKindLabel(entry), '', { line: false })}
     <div class="sheet-scroll">
@@ -2619,6 +2623,74 @@ function openEntrySheet(id) {
     </div>
     <div class="sheet-plain-foot"><button type="button" class="btn grow" data-action="close-sheet">Cerrar</button></div>`;
   openSheet('entry', html, { data: { id } });
+}
+
+// ---------- Cambiar la forma de pago de un cobro ya hecho ----------
+// Ej. se anotó "Efectivo" pero pagó con transferencia. Se cambia en todos los servicios de ese mismo cobro
+// y se recalcula la comisión del medio de pago. Lo cobrado no cambia.
+function entryMethodField(entry) {
+  return entry.restMethod ? 'restMethod' : 'paymentMethod';
+}
+
+function canChangeEntryMethod(entry) {
+  if (!entry || entry.type !== 'income' || isProUser()) return false;
+  if (entry.freeOfCharge || !(cashAmount(entry) > 0)) return false;
+  return !PREPAID_METHODS.has(entry[entryMethodField(entry)]);
+}
+
+function entryPaymentGroup(entry) {
+  return entry.paymentGroup ? financialEntries.filter((item) => item.paymentGroup === entry.paymentGroup && item.type === 'income') : [entry];
+}
+
+function openEntryMethodSheet(id) {
+  const entry = financialEntries.find((item) => item.id === id);
+  if (!canChangeEntryMethod(entry)) { closeSheet(); return; }
+  const current = entry[entryMethodField(entry)];
+  const group = entryPaymentGroup(entry);
+  const total = group.reduce((sum, item) => sum + cashAmount(item), 0);
+  const html = `<form id="entry-method-form" novalidate data-entry-id="${esc(entry.id)}">
+    ${sheetHead('Cobro', 'Cambiar forma de pago', esc(`${formatLongDate(entry.date)} · ${formatMoney(total)}`))}
+    <div class="sheet-scroll">
+      <input type="hidden" name="paymentMethod" value="${esc(current)}">
+      <div class="group"><span class="label">¿Con qué pagó?</span><div class="chip-grid">${payChips(current)}</div></div>
+      <p class="note">${group.length > 1 ? `Se cambia en los ${group.length} servicios de ese cobro. ` : ''}Lo cobrado no cambia; la comisión del medio de pago se vuelve a calcular. El comprobante se actualiza solo.</p>
+      <p class="alert" role="alert" hidden></p>
+    </div>
+    <div class="sheet-foot"><div class="sheet-foot-row"><button type="button" class="btn" data-entry-open="${esc(entry.id)}">Volver</button><button type="submit" class="btn btn-gold grow">Guardar</button></div></div>
+  </form>`;
+  openSheet('entry-method', html);
+}
+
+function submitEntryMethodForm(form) {
+  const entry = financialEntries.find((item) => item.id === form.dataset.entryId);
+  try {
+    if (!canChangeEntryMethod(entry)) throw new Error('Este cobro no se puede cambiar.');
+    const method = form.elements.paymentMethod.value;
+    if (!PICKABLE_METHODS.includes(method)) throw new Error('Elegí la forma de pago.');
+    const field = entryMethodField(entry);
+    const before = entry[field];
+    if (method === before) { openEntrySheet(entry.id); return; }
+    const ids = new Set(entryPaymentGroup(entry).map((item) => item.id));
+    const now = new Date().toISOString();
+    financialEntries = financialEntries.map((item) => {
+      if (!ids.has(item.id)) return item;
+      const itemField = entryMethodField(item);
+      const { feePercent, feeAmount, ...rest } = item;
+      return withPaymentFee({
+        ...rest,
+        [itemField]: method,
+        methodChangedAt: now,
+        methodChangedFrom: item.methodChangedFrom ?? item[itemField],
+        methodChangedBy: accountName(),
+      }, FEES);
+    });
+    saveFinancialEntries();
+    renderApp();
+    openEntrySheet(entry.id);
+    showToast(`Listo: ahora figura como ${paymentMethodLabels[method]}.`);
+  } catch (error) {
+    showSheetError(form, error instanceof Error ? error.message : 'No se pudo cambiar la forma de pago.');
+  }
 }
 
 function financeRange() {
@@ -6631,7 +6703,7 @@ const PRO_BLOCKED = [
   '[data-action="new-appointment-for"]', '[data-action="new-appointment-service"]', '[data-action="pay-later"]',
   '[data-action="sell-giftcard"]', '[data-action="sell-coupon"]', '[data-action="sell-promo"]', '[data-action="promo-templates"]', '[data-action="promo-template-new"]', '[data-promo-sell]', '[data-action="new-discount"]', '[data-action="coupon-templates"]', '[data-action="coupon-template-new"]',
   '[data-action="reset-demo"]', '[data-action="open-team"]', '[data-action="open-settings"]', '[data-pro-edit]', '[data-settings-section]', '[data-msg-edit]',
-  '[data-entry-delete]', '[data-bday-send]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
+  '[data-entry-delete]', '[data-entry-method]', '[data-bday-send]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
   '[data-service-edit]', '[data-service-delete]', '[data-discount-edit]', '[data-discount-delete]', '[data-client-edit]', '[data-client-delete]', '[data-ficha-open]',
   '[data-coupon-template]', '[data-coupon-template-edit]', '[data-coupon-template-delete]', '[data-deposit-outcome]',
 ].join(',');
@@ -7173,6 +7245,8 @@ document.addEventListener('click', (event) => {
   }
   const entryOpen = target.closest('[data-entry-open]');
   if (entryOpen) { openEntrySheet(entryOpen.dataset.entryOpen); return; }
+  const entryMethod = target.closest('[data-entry-method]');
+  if (entryMethod) { openEntryMethodSheet(entryMethod.dataset.entryMethod); return; }
   const deleteEntryButton = target.closest('[data-entry-delete]');
   if (deleteEntryButton) {
     if (needsSecondTap(deleteEntryButton, '¿Eliminar?')) return;
@@ -7505,6 +7579,7 @@ document.addEventListener('submit', (event) => {
   if (form.id === 'expense-form') submitExpenseForm(form);
   if (form.id === 'giftcard-form') submitGiftCardForm(form);
   if (form.id === 'coupon-form') submitCouponForm(form);
+  if (form.id === 'entry-method-form') submitEntryMethodForm(form);
   if (form.id === 'stamp-prize-form') submitStampPrizeForm(form);
   if (form.id === 'pro-note-form') submitProNoteForm(form);
   if (form.id === 'pro-client-note-form') submitProClientNoteForm(form);
