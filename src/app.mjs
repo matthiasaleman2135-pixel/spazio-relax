@@ -2610,9 +2610,10 @@ function openEntrySheet(id) {
     row(`Comisión ${paymentMethodLabels[entry.restMethod ?? entry.paymentMethod] ?? ''} (${String(entry.feePercent).replace(".", ",")} %)`, `−${formatMoney(entry.feeAmount)}`);
     row('Entra a la caja', formatMoney(netAmount(entry)));
   }
-  if (canChangeEntryMethod(entry)) {
+  if (entry.prepaidAddedAt) row('Gift card / cuponera', `Agregada después del cobro (${formatShortDate(localDateKey(new Date(entry.prepaidAddedAt)))})`);
+  if (canChangeEntryMethod(entry) || canAddPrepaid(entry) || entry.prepaidAddedAt) {
     if (entry.methodChangedAt) row('Forma de pago cambiada', `${formatShortDate(localDateKey(new Date(entry.methodChangedAt)))}${entry.methodChangedFrom ? ` (antes: ${paymentMethodLabels[entry.methodChangedFrom] ?? entry.methodChangedFrom})` : ''}`);
-    actions.unshift(`<button type="button" class="btn btn-wash" data-entry-method="${esc(entry.id)}">Cambiar forma de pago</button>`);
+    actions.unshift(`<button type="button" class="btn btn-wash" data-entry-method="${esc(entry.id)}">Cambiar forma de pago${canAddPrepaid(entry) ? ' o usar gift card / cuponera' : ''}</button>`);
   }
   const amount = income ? netAmount(entry) : Number(entry.amount || 0);
   const html = `${sheetHead(income ? 'Ingreso' : 'Egreso', entry.description || entryKindLabel(entry), '', { line: false })}
@@ -2642,18 +2643,32 @@ function entryPaymentGroup(entry) {
   return entry.paymentGroup ? financialEntries.filter((item) => item.paymentGroup === entry.paymentGroup && item.type === 'income') : [entry];
 }
 
-function openEntryMethodSheet(id) {
+// Servicio cobrado con dinero que en realidad se pagó (todo o en parte) con una gift card o cuponera.
+function canAddPrepaid(entry) {
+  return Boolean(entry && entry.type === 'income' && entry.category === 'servicios' && entry.appointmentId && !isProUser()
+    && !entry.freeOfCharge && !(entry.giftCardAmount > 0) && !(entry.couponAmount > 0) && cashAmount(entry) > 0);
+}
+
+function openEntryMethodSheet(id, notice = '') {
   const entry = financialEntries.find((item) => item.id === id);
-  if (!canChangeEntryMethod(entry)) { closeSheet(); return; }
-  const current = entry[entryMethodField(entry)];
+  if (!entry || !(canChangeEntryMethod(entry) || canAddPrepaid(entry) || entry.prepaidAddedAt)) { closeSheet(); return; }
+  const methodOk = canChangeEntryMethod(entry);
+  const current = methodOk ? entry[entryMethodField(entry)] : '';
   const group = entryPaymentGroup(entry);
   const total = group.reduce((sum, item) => sum + cashAmount(item), 0);
+  const added = entry.prepaidAddedAt ? (entry.giftCardAmount > 0 ? `gift card ${entry.giftCardCode ?? ''}` : `${entry.couponLabel === 'Gift card' ? 'gift card' : (entry.couponPromo ? 'promoción' : 'cuponera')} ${entry.couponCode ?? ''}`).trim() : '';
   const html = `<form id="entry-method-form" novalidate data-entry-id="${esc(entry.id)}">
-    ${sheetHead('Cobro', 'Cambiar forma de pago', esc(`${formatLongDate(entry.date)} · ${formatMoney(total)}`))}
+    ${sheetHead('Cobro', 'Cambiar forma de pago', esc(`${formatLongDate(entry.date)} · ${formatMoney(methodOk ? total : Number(entry.amount || 0))}`))}
     <div class="sheet-scroll">
+      ${notice ? `<p class="callout">${esc(notice)}</p>` : ''}
       <input type="hidden" name="paymentMethod" value="${esc(current)}">
-      <div class="group"><span class="label">¿Con qué pagó?</span><div class="chip-grid">${payChips(current)}</div></div>
-      <p class="note">${group.length > 1 ? `Se cambia en los ${group.length} servicios de ese cobro. ` : ''}Lo cobrado no cambia; la comisión del medio de pago se vuelve a calcular. El comprobante se actualiza solo.</p>
+      ${methodOk ? `<div class="group"><span class="label">${entry.restMethod ? 'El resto lo pagó con' : '¿Con qué pagó?'}</span><div class="chip-grid">${payChips(current)}</div></div>
+      <p class="note">${group.length > 1 ? `Se cambia en los ${group.length} servicios de ese cobro. ` : ''}Lo cobrado no cambia; la comisión del medio de pago se vuelve a calcular. El comprobante se actualiza solo.</p>` : ''}
+      ${canAddPrepaid(entry) ? `<div class="group prepaid-add"><span class="label">¿Lo pagó con gift card o cuponera?</span>
+        <label class="field">Código <span class="optional">(si corresponde)</span><input name="prepaidCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="Ej. T39EX"></label>
+        <span class="hint">Se descuenta del saldo o de las sesiones, y en Finanzas ese servicio deja de contar como dinero que entró ese día (ya se cobró al vender la gift card o la cuponera). Si la gift card no alcanza, el resto queda con la forma de pago de arriba.</span>
+      </div>` : ''}
+      ${added ? `<div class="group"><span class="label">Gift card / cuponera</span><p class="note">Se agregó la ${esc(added)} después del cobro.</p><button type="button" class="btn btn-danger" data-entry-prepaid-remove="${esc(entry.id)}">Quitarla (vuelve a ${esc(paymentMethodLabels[entry.prepaidPrevMethod] ?? 'Efectivo')})</button></div>` : ''}
       <p class="alert" role="alert" hidden></p>
     </div>
     <div class="sheet-foot"><div class="sheet-foot-row"><button type="button" class="btn" data-entry-open="${esc(entry.id)}">Volver</button><button type="submit" class="btn btn-gold grow">Guardar</button></div></div>
@@ -2661,36 +2676,108 @@ function openEntryMethodSheet(id) {
   openSheet('entry-method', html);
 }
 
+// Busca el código entre gift cards y cuponeras / promociones.
+function prepaidByCode(code) {
+  const key = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!key) return null;
+  const card = findGiftCard(giftCards, key);
+  if (card && !card.cancelled) return { kind: 'gift', item: card };
+  const coupon = coupons.find((item) => !item.cancelled && String(item.code).toUpperCase() === key);
+  return coupon ? { kind: 'coupon', item: coupon } : null;
+}
+
+// Aplica la gift card / cuponera a un servicio ya cobrado. Devuelve el ingreso actualizado.
+function applyPrepaidToEntry(entry, code) {
+  const found = prepaidByCode(code);
+  if (!found) throw new Error('No encontramos una gift card ni una cuponera con ese código.');
+  const { kind, item } = found;
+  const word = kind === 'gift' ? 'gift card' : (item.promo ? 'promoción' : 'cuponera');
+  if (item.date && item.date > entry.date) throw new Error(`Esa ${word} se vendió el ${formatPlainDate(item.date)}, después de este cobro.`);
+  if (isPrepaidExpired(item, entry.date)) throw new Error(`Esa ${word} ya estaba vencida el día del cobro.`);
+  const serviceId = appointments.find((a) => a.id === entry.appointmentId)?.serviceId;
+  const due = Math.max(0, Number((Number(entry.amount || 0) - Number(entry.depositAmount || 0)).toFixed(2)));
+  const previous = entry.restMethod ?? entry.paymentMethod;
+  const { feePercent, feeAmount, restMethod, ...base } = entry;
+  const stamp = { prepaidAddedAt: new Date().toISOString(), prepaidPrevMethod: previous, prepaidAddedBy: accountName() };
+  if (kind === 'coupon' || isSessionCard(item)) {
+    const left = couponRemaining(item, financialEntries).find((row) => row.serviceId === serviceId)?.left ?? 0;
+    if (!(left > 0)) throw new Error(`Esa ${word} no tiene sesiones disponibles de ${getService(serviceId)?.name ?? 'este servicio'}.`);
+    const label = kind === 'gift' ? 'Gift card' : 'Cuponera';
+    return withPaymentFee({
+      ...base, ...stamp,
+      paymentMethod: kind === 'gift' ? 'giftcard' : 'cuponera',
+      couponId: item.id, couponCode: item.code, couponLabel: label, couponServiceId: serviceId, couponAmount: due,
+      ...(item.promo ? { couponPromo: true } : {}),
+    }, FEES);
+  }
+  const balance = giftCardBalance(item, financialEntries);
+  if (!(balance > 0)) throw new Error('Esa gift card no tiene saldo.');
+  const use = Math.min(balance, due);
+  const rest = Number((due - use).toFixed(2));
+  return withPaymentFee({
+    ...base, ...stamp,
+    paymentMethod: 'giftcard',
+    ...(rest > 0 ? { restMethod: previous } : {}),
+    giftCardId: item.id, giftCardCode: item.code, giftCardAmount: Number(use.toFixed(2)),
+  }, FEES);
+}
+
 function submitEntryMethodForm(form) {
   const entry = financialEntries.find((item) => item.id === form.dataset.entryId);
   try {
-    if (!canChangeEntryMethod(entry)) throw new Error('Este cobro no se puede cambiar.');
+    if (!entry) throw new Error('No encontramos ese cobro.');
+    const code = String(form.elements.prepaidCode?.value ?? '').trim();
     const method = form.elements.paymentMethod.value;
-    if (!PICKABLE_METHODS.includes(method)) throw new Error('Elegí la forma de pago.');
-    const field = entryMethodField(entry);
-    const before = entry[field];
-    if (method === before) { openEntrySheet(entry.id); return; }
-    const ids = new Set(entryPaymentGroup(entry).map((item) => item.id));
+    const methodOk = canChangeEntryMethod(entry);
+    const field = methodOk ? entryMethodField(entry) : '';
+    const changeMethod = methodOk && method && method !== entry[field];
+    if (changeMethod && !PICKABLE_METHODS.includes(method)) throw new Error('Elegí la forma de pago.');
+    if (!changeMethod && !code) { openEntrySheet(entry.id); return; }
     const now = new Date().toISOString();
-    financialEntries = financialEntries.map((item) => {
-      if (!ids.has(item.id)) return item;
-      const itemField = entryMethodField(item);
-      const { feePercent, feeAmount, ...rest } = item;
-      return withPaymentFee({
-        ...rest,
-        [itemField]: method,
-        methodChangedAt: now,
-        methodChangedFrom: item.methodChangedFrom ?? item[itemField],
-        methodChangedBy: accountName(),
-      }, FEES);
-    });
+    if (changeMethod) {
+      const ids = new Set(entryPaymentGroup(entry).map((item) => item.id));
+      financialEntries = financialEntries.map((item) => {
+        if (!ids.has(item.id) || !canChangeEntryMethod(item)) return item;
+        const itemField = entryMethodField(item);
+        const { feePercent, feeAmount, ...rest } = item;
+        return withPaymentFee({ ...rest, [itemField]: method, methodChangedAt: now, methodChangedFrom: item.methodChangedFrom ?? item[itemField], methodChangedBy: accountName() }, FEES);
+      });
+    }
+    let applied = null;
+    if (code) {
+      const fresh = financialEntries.find((item) => item.id === entry.id);
+      if (!canAddPrepaid(fresh)) throw new Error('A este cobro no se le puede agregar una gift card o cuponera.');
+      applied = applyPrepaidToEntry(fresh, code);
+      financialEntries = financialEntries.map((item) => (item.id === applied.id ? applied : item));
+    }
     saveFinancialEntries();
+    saveGiftCards();
     renderApp();
     openEntrySheet(entry.id);
-    showToast(`Listo: ahora figura como ${paymentMethodLabels[method]}.`);
+    if (applied) {
+      const rest = cashAmount(applied);
+      showToast(applied.giftCardAmount > 0
+        ? `Gift card ${applied.giftCardCode}: se usaron ${formatMoney(applied.giftCardAmount)}${rest > 0 ? `; el resto (${formatMoney(rest)}) queda con ${paymentMethodLabels[applied.restMethod] ?? ''}` : ''}.`
+        : `Listo: se usó 1 sesión de la ${applied.couponLabel === 'Gift card' ? 'gift card' : (applied.couponPromo ? 'promoción' : 'cuponera')} ${applied.couponCode}.`);
+    } else {
+      showToast(`Listo: ahora figura como ${paymentMethodLabels[method]}.`);
+    }
   } catch (error) {
     showSheetError(form, error instanceof Error ? error.message : 'No se pudo cambiar la forma de pago.');
   }
+}
+
+// Deshace una gift card / cuponera agregada por error después del cobro.
+function removePrepaidFromEntry(id) {
+  const entry = financialEntries.find((item) => item.id === id);
+  if (!entry?.prepaidAddedAt || isProUser()) return;
+  const { feePercent, feeAmount, restMethod, giftCardId, giftCardCode, giftCardAmount, couponId, couponCode, couponLabel, couponServiceId, couponAmount, couponPromo, prepaidAddedAt, prepaidPrevMethod, prepaidAddedBy, ...base } = entry;
+  const back = withPaymentFee({ ...base, paymentMethod: prepaidPrevMethod || 'cash', methodChangedAt: new Date().toISOString(), methodChangedBy: accountName() }, FEES);
+  financialEntries = financialEntries.map((item) => (item.id === id ? back : item));
+  saveFinancialEntries();
+  renderApp();
+  openEntrySheet(id);
+  showToast('Se quitó: el servicio vuelve a figurar como cobrado con dinero.');
 }
 
 function financeRange() {
@@ -6703,7 +6790,7 @@ const PRO_BLOCKED = [
   '[data-action="new-appointment-for"]', '[data-action="new-appointment-service"]', '[data-action="pay-later"]',
   '[data-action="sell-giftcard"]', '[data-action="sell-coupon"]', '[data-action="sell-promo"]', '[data-action="promo-templates"]', '[data-action="promo-template-new"]', '[data-promo-sell]', '[data-action="new-discount"]', '[data-action="coupon-templates"]', '[data-action="coupon-template-new"]',
   '[data-action="reset-demo"]', '[data-action="open-team"]', '[data-action="open-settings"]', '[data-pro-edit]', '[data-settings-section]', '[data-msg-edit]',
-  '[data-entry-delete]', '[data-entry-method]', '[data-bday-send]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
+  '[data-entry-delete]', '[data-entry-method]', '[data-entry-prepaid-remove]', '[data-bday-send]', '[data-stamp-redeem]', '[data-stamp-prize]', '[data-client-nudge]', '[data-promo-finish]', '[data-promo-friend]',
   '[data-service-edit]', '[data-service-delete]', '[data-discount-edit]', '[data-discount-delete]', '[data-client-edit]', '[data-client-delete]', '[data-ficha-open]',
   '[data-coupon-template]', '[data-coupon-template-edit]', '[data-coupon-template-delete]', '[data-deposit-outcome]',
 ].join(',');
@@ -7247,6 +7334,8 @@ document.addEventListener('click', (event) => {
   if (entryOpen) { openEntrySheet(entryOpen.dataset.entryOpen); return; }
   const entryMethod = target.closest('[data-entry-method]');
   if (entryMethod) { openEntryMethodSheet(entryMethod.dataset.entryMethod); return; }
+  const prepaidRemove = target.closest('[data-entry-prepaid-remove]');
+  if (prepaidRemove) { if (!needsSecondTap(prepaidRemove, '¿Quitarla? Tocá de nuevo')) removePrepaidFromEntry(prepaidRemove.dataset.entryPrepaidRemove); return; }
   const deleteEntryButton = target.closest('[data-entry-delete]');
   if (deleteEntryButton) {
     if (needsSecondTap(deleteEntryButton, '¿Eliminar?')) return;
